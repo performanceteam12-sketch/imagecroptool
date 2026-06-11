@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>이미지 일괄 크롭 도구</title>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; color: #333; }
+
+    .container { max-width: 960px; margin: 0 auto; padding: 24px; }
+    h1 { font-size: 1.5rem; font-weight: 700; margin-bottom: 24px; color: #111; }
+
+    /* 드롭존 */
+    #drop-zone {
+      border: 2px dashed #aaa; border-radius: 12px; padding: 48px 24px;
+      text-align: center; background: #fff; cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    #drop-zone.dragover { border-color: #4f46e5; background: #eef2ff; }
+    #drop-zone p { color: #666; margin-bottom: 12px; }
+    #drop-zone input { display: none; }
+    .btn-upload {
+      display: inline-block; padding: 10px 20px; background: #4f46e5; color: #fff;
+      border-radius: 8px; cursor: pointer; font-size: 0.9rem; border: none;
+    }
+    .btn-upload:hover { background: #4338ca; }
+
+    /* 옵션 패널 */
+    .options-panel {
+      background: #fff; border-radius: 12px; padding: 20px; margin-top: 20px;
+      display: none; gap: 20px; flex-wrap: wrap; align-items: flex-start;
+    }
+    .options-panel.visible { display: flex; }
+    .option-group { display: flex; flex-direction: column; gap: 6px; }
+    .option-group label { font-size: 0.8rem; font-weight: 600; color: #555; text-transform: uppercase; letter-spacing: 0.05em; }
+    .option-group select, .option-group input[type="number"] {
+      padding: 8px 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 0.9rem; width: 120px;
+    }
+    .size-row { display: flex; align-items: center; gap: 8px; }
+    .size-row span { color: #888; }
+    input[type="range"] { width: 160px; }
+    #quality-label { font-size: 0.9rem; color: #444; min-width: 36px; }
+    .btn-process {
+      padding: 10px 28px; background: #10b981; color: #fff;
+      border-radius: 8px; border: none; font-size: 0.95rem; font-weight: 600;
+      cursor: pointer; align-self: flex-end;
+    }
+    .btn-process:hover { background: #059669; }
+    .btn-process:disabled { background: #aaa; cursor: not-allowed; }
+
+    /* 미리보기 섹션 */
+    #preview-section { display: none; margin-top: 20px; }
+    .section-header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+    .section-header h2 { font-size: 1rem; font-weight: 600; }
+    .preview-hint { font-size: 0.8rem; color: #6366f1; }
+    #face-detector-note {
+      font-size: 0.75rem; color: #6366f1; background: #eef2ff;
+      padding: 4px 10px; border-radius: 99px; display: none; margin-bottom: 12px;
+    }
+
+    #preview-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px;
+    }
+    .preview-card {
+      background: #111; border-radius: 10px; overflow: hidden;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15); position: relative;
+    }
+    /* 캔버스 비율 고정 wrapper */
+    .canvas-wrap {
+      position: relative; overflow: hidden; background: #222;
+      cursor: grab;
+    }
+    .canvas-wrap:active { cursor: grabbing; }
+    .canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+
+    .card-footer {
+      padding: 6px 8px; background: #1a1a1a;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .preview-name {
+      font-size: 0.7rem; color: #aaa;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;
+    }
+    .zoom-controls { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .zoom-btn {
+      width: 22px; height: 22px; border-radius: 50%; border: 1px solid #444;
+      background: #333; color: #ccc; font-size: 0.95rem; line-height: 1;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .zoom-btn:hover { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .zoom-label { font-size: 0.7rem; color: #888; min-width: 34px; text-align: center; }
+    .btn-reset-pos {
+      font-size: 0.65rem; color: #6366f1; background: none; border: none;
+      cursor: pointer; padding: 2px 4px; display: none; flex-shrink: 0;
+    }
+    .btn-reset-pos:hover { color: #fff; }
+    .warn-badge {
+      position: absolute; top: 6px; right: 6px;
+      background: #ef4444; color: #fff; font-size: 0.65rem; font-weight: 700;
+      padding: 2px 6px; border-radius: 99px; display: none; pointer-events: none;
+    }
+    .warn-badge.visible { display: block; }
+
+    /* 진행바 */
+    #progress-wrap { display: none; margin-top: 16px; }
+    #progress-bar-bg { background: #e5e7eb; border-radius: 99px; height: 8px; }
+    #progress-bar { background: #4f46e5; height: 8px; border-radius: 99px; width: 0%; transition: width 0.1s; }
+    #progress-text { font-size: 0.85rem; color: #666; margin-top: 6px; }
+
+    /* 결과 */
+    #result-section { display: none; margin-top: 24px; }
+    #result-section h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 16px; }
+    .result-actions { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; align-items: center; }
+    .btn-zip {
+      padding: 10px 24px; background: #4f46e5; color: #fff;
+      border-radius: 8px; border: none; font-size: 0.9rem; font-weight: 600; cursor: pointer;
+    }
+    .btn-zip:hover { background: #4338ca; }
+    .btn-reset {
+      padding: 10px 20px; background: #fff; color: #555;
+      border-radius: 8px; border: 1px solid #ddd; font-size: 0.9rem; cursor: pointer;
+    }
+    .btn-reset:hover { background: #f9f9f9; }
+    #result-warn-summary {
+      font-size: 0.85rem; color: #b91c1c; background: #fef2f2;
+      padding: 6px 12px; border-radius: 8px; display: none;
+    }
+    #thumbnail-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 16px;
+    }
+    .thumb-card {
+      background: #fff; border-radius: 10px; overflow: hidden;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.1); text-align: center; position: relative;
+    }
+    .thumb-card img { width: 100%; height: 140px; object-fit: cover; display: block; }
+    .thumb-card .thumb-name {
+      font-size: 0.75rem; color: #555; padding: 6px 8px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .thumb-card .btn-dl {
+      display: block; width: 100%; padding: 7px; background: #f0fdf4;
+      color: #059669; border: none; border-top: 1px solid #e5e7eb;
+      font-size: 0.8rem; font-weight: 600; cursor: pointer;
+    }
+    .thumb-card .btn-dl:hover { background: #dcfce7; }
+    .thumb-card .thumb-warn {
+      position: absolute; top: 6px; right: 6px;
+      background: #ef4444; color: #fff; font-size: 0.7rem; font-weight: 700;
+      padding: 3px 7px; border-radius: 99px;
+    }
+    .thumb-size-note { font-size: 0.7rem; color: #888; padding: 2px 8px 4px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>🖼️ 이미지 일괄 크롭 도구</h1>
+
+  <div style="background:#fff;border-radius:12px;padding:18px 20px;margin-bottom:20px;border:1px solid #e5e7eb;display:flex;flex-wrap:wrap;gap:12px;">
+    <div style="font-size:0.78rem;color:#555;flex:1;min-width:200px;">
+      <div style="font-weight:700;color:#111;margin-bottom:10px;font-size:0.9rem;">📋 사용 방법</div>
+      <div style="display:flex;flex-direction:column;gap:7px;">
+        <div style="display:flex;gap:8px;align-items:flex-start;">
+          <span style="background:#4f46e5;color:#fff;border-radius:50%;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;font-size:0.65rem;font-weight:700;flex-shrink:0;margin-top:1px;">1</span>
+          <span>이미지 파일 또는 <b>ZIP 파일</b>을 드래그&드롭하거나 파일 선택으로 업로드</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:flex-start;">
+          <span style="background:#4f46e5;color:#fff;border-radius:50%;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;font-size:0.65rem;font-weight:700;flex-shrink:0;margin-top:1px;">2</span>
+          <span>출력 크기·포맷·크롭 방식 설정 후 미리보기에서 <b>드래그로 위치</b>, <b>휠 or ±로 확대/축소</b> 조정</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:flex-start;">
+          <span style="background:#4f46e5;color:#fff;border-radius:50%;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;font-size:0.65rem;font-weight:700;flex-shrink:0;margin-top:1px;">3</span>
+          <span><b>처리 시작</b> → 개별 다운로드 또는 ZIP으로 전체 다운로드</span>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:6px;font-size:0.78rem;color:#555;padding-left:16px;border-left:1px solid #f0f0f0;min-width:180px;">
+      <div style="font-weight:700;color:#111;margin-bottom:2px;">⚙️ 주요 옵션</div>
+      <div>📐 <b>고정 사이즈</b> — 지정 크기로 강제 리사이즈</div>
+      <div>↔ <b>비율 유지</b> — 가로 기준, 세로 자동</div>
+      <div>✂️ <b>중앙 크롭</b> — 보이는 그대로 출력 (기본값)</div>
+      <div>🗜️ <b>최대 파일 크기</b> — KB 제한 시 품질 자동 조정</div>
+      <div>🔲 <b>여백 자동 제거</b> — 단색 배경 여백 제거 후 크롭</div>
+    </div>
+  </div>
+
+  <div id="drop-zone">
+    <p>이미지 파일 또는 ZIP을 여기에 드래그&드롭하세요</p>
+    <p style="font-size:0.8rem;color:#aaa;margin-bottom:16px;">JPG, PNG, WebP, GIF / ZIP 모두 지원 · 여러 파일 동시 가능</p>
+    <label class="btn-upload">파일 선택<input type="file" id="file-input" multiple accept="image/*,.zip"></label>
+  </div>
+
+  <div class="options-panel" id="options-panel">
+    <div class="option-group">
+      <label>크롭 방식</label>
+      <select id="crop-mode">
+        <option value="fixed">고정 사이즈</option>
+        <option value="ratio">비율 유지</option>
+        <option value="center" selected>중앙 크롭</option>
+      </select>
+    </div>
+    <div class="option-group">
+      <label>출력 크기</label>
+      <div class="size-row">
+        <input type="number" id="out-width" value="1080" min="1" max="9999" placeholder="W">
+        <span>×</span>
+        <input type="number" id="out-height" value="1080" min="1" max="9999" placeholder="H">
+      </div>
+    </div>
+    <div class="option-group">
+      <label>출력 포맷</label>
+      <select id="out-format">
+        <option value="image/jpeg" selected>JPG</option>
+        <option value="image/png">PNG</option>
+        <option value="image/webp">WebP</option>
+      </select>
+    </div>
+    <div class="option-group" id="quality-group">
+      <label>품질 <span id="quality-label">90%</span></label>
+      <input type="range" id="quality-slider" min="10" max="100" value="90">
+    </div>
+    <div class="option-group" id="maxsize-group">
+      <label>최대 파일 크기</label>
+      <div class="size-row">
+        <input type="number" id="max-size-kb" min="10" max="99999" placeholder="제한 없음" style="width:110px;">
+        <span style="font-size:0.85rem;color:#888;">KB</span>
+      </div>
+      <span style="font-size:0.72rem;color:#aaa;margin-top:2px;">JPG·WebP만 적용</span>
+    </div>
+    <div class="option-group">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+        <input type="checkbox" id="trim-enabled" style="width:auto;"> 여백 자동 제거
+      </label>
+      <span style="font-size:0.72rem;color:#aaa;">단색 배경 여백 자동 제거</span>
+      <div id="trim-sensitivity-row" style="display:none;margin-top:6px;">
+        <label style="font-size:0.75rem;color:#666;text-transform:none;letter-spacing:0;">감도 <span id="trim-label">30</span></label>
+        <input type="range" id="trim-slider" min="5" max="80" value="30" style="width:120px;margin-top:4px;">
+      </div>
+    </div>
+    <button class="btn-process" id="btn-process">처리 시작</button>
+  </div>
+
+  <!-- 미리보기 -->
+  <div id="preview-section">
+    <div class="section-header">
+      <h2>크롭 미리보기</h2>
+      <span class="preview-hint">드래그: 이미지 이동 · 휠 or ±: 확대/축소 · 보이는 그대로 출력됩니다</span>
+    </div>
+    <div id="face-detector-note"></div>
+    <div id="preview-grid"></div>
+  </div>
+
+  <div id="progress-wrap">
+    <div id="progress-bar-bg"><div id="progress-bar"></div></div>
+    <div id="progress-text">처리 중...</div>
+  </div>
+
+  <div id="result-section">
+    <h2 id="result-title"></h2>
+    <div class="result-actions">
+      <button class="btn-zip" id="btn-zip">📦 ZIP으로 전체 다운로드</button>
+      <button class="btn-reset" id="btn-reset">↺ 처음부터</button>
+      <div id="result-warn-summary"></div>
+    </div>
+    <div id="thumbnail-grid"></div>
+  </div>
+</div>
+
+<script>
+  // ── 상태 ──────────────────────────────────────────────────
+  let collectedFiles = []; // { name, blob, zoom, panX, panY, _abort }
+  let resultBlobs    = []; // { name, blob, url, sizeKB, warned }
+
+  // ── DOM ───────────────────────────────────────────────────
+  const dropZone         = document.getElementById('drop-zone');
+  const fileInput        = document.getElementById('file-input');
+  const optionsPanel     = document.getElementById('options-panel');
+  const cropMode         = document.getElementById('crop-mode');
+  const outWidth         = document.getElementById('out-width');
+  const outHeight        = document.getElementById('out-height');
+  const outFormat        = document.getElementById('out-format');
+  const qualitySlider    = document.getElementById('quality-slider');
+  const qualityLabel     = document.getElementById('quality-label');
+  const maxSizeKbInput   = document.getElementById('max-size-kb');
+  const btnProcess       = document.getElementById('btn-process');
+  const previewSection   = document.getElementById('preview-section');
+  const previewGrid      = document.getElementById('preview-grid');
+  const faceDetectorNote = document.getElementById('face-detector-note');
+  const progressWrap     = document.getElementById('progress-wrap');
+  const progressBar      = document.getElementById('progress-bar');
+  const progressText     = document.getElementById('progress-text');
+  const resultSection    = document.getElementById('result-section');
+  const resultTitle      = document.getElementById('result-title');
+  const resultWarnSummary= document.getElementById('result-warn-summary');
+  const thumbnailGrid    = document.getElementById('thumbnail-grid');
+  const btnZip           = document.getElementById('btn-zip');
+  const btnReset         = document.getElementById('btn-reset');
+
+  // ── 상수 ──────────────────────────────────────────────────
+  const IMAGE_EXTS = /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i;
+  const PREVIEW_W  = 180; // 미리보기 카드 너비(px)
+  const ZOOM_MIN   = 0.5, ZOOM_MAX = 5.0, ZOOM_STEP = 0.25;
+
+  // ── 유틸 ──────────────────────────────────────────────────
+  const ext = f => ({ 'image/jpeg':'jpg','image/png':'png','image/webp':'webp' }[f]||'jpg');
+  const replaceExt = (n, f) => n.replace(/\.[^.]+$/, '') + '.' + ext(f);
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const clamp = (lo, hi, v) => Math.max(lo, Math.min(hi, v));
+
+  // ── FaceDetector ──────────────────────────────────────────
+  let faceDetector = null;
+  (async () => {
+    if ('FaceDetector' in window) {
+      try {
+        faceDetector = new FaceDetector({ fastMode: true });
+        faceDetectorNote.textContent = '✓ 얼굴 감지 활성화 — 얼굴이 잘릴 경우 ⚠️ 표시';
+        faceDetectorNote.style.display = 'inline-block';
+      } catch { faceDetector = null; }
+    }
+  })();
+
+  async function getFaces(blob) {
+    if (!faceDetector) return [];
+    try {
+      const bmp = await createImageBitmap(blob);
+      const result = await faceDetector.detect(bmp);
+      bmp.close();
+      return result.map(f => f.boundingBox);
+    } catch { return []; }
+  }
+
+  // ── 파일 파싱 ─────────────────────────────────────────────
+  async function parseFiles(fileList) {
+    const result = [], nameCount = {};
+    function uniq(name) {
+      if (!nameCount[name]) { nameCount[name] = 1; return name; }
+      const ext = name.match(/\.[^.]+$/)?.[0] || '';
+      const base = name.slice(0, name.length - ext.length);
+      return `${base}_${nameCount[name]++}${ext}`;
+    }
+    for (const file of fileList) {
+      if (file.type === 'application/zip' || file.name.endsWith('.zip')) {
+        const zip = await JSZip.loadAsync(file);
+        for (const [path, entry] of Object.entries(zip.files)) {
+          if (entry.dir) continue;
+          const fname = path.split('/').pop();
+          if (!IMAGE_EXTS.test(fname)) continue;
+          const blob = await entry.async('blob');
+          result.push(mkFile(uniq(fname), blob));
+        }
+      } else if (IMAGE_EXTS.test(file.name)) {
+        result.push(mkFile(uniq(file.name), file));
+      }
+    }
+    return result;
+  }
+
+  function mkFile(name, blob) {
+    return { name, blob, zoom: 1.0, panX: null, panY: null, _abort: null };
+  }
+
+  // ── 이미지 로드 ───────────────────────────────────────────
+  function loadImg(blob) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = rej;
+      img.src = url;
+    });
+  }
+
+  // ── 여백 감지 ─────────────────────────────────────────────
+  function detectBounds(imgData, w, h, tol) {
+    const d = imgData.data;
+    const px = (x, y) => { const i=(y*w+x)*4; return [d[i],d[i+1],d[i+2],d[i+3]]; };
+    const corners = [px(0,0),px(w-1,0),px(0,h-1),px(w-1,h-1)];
+    const bg = corners.reduce((a,c)=>[a[0]+c[0],a[1]+c[1],a[2]+c[2]],[0,0,0]).map(v=>v/4);
+    const isBg = (x,y) => { const [r,g,b,a]=px(x,y); if(a<30) return true; return Math.abs(r-bg[0])+Math.abs(g-bg[1])+Math.abs(b-bg[2])<tol*3; };
+    let top=0, bot=h-1, left=0, right=w-1;
+    tl: for(let y=0;y<h;y++) for(let x=0;x<w;x++) if(!isBg(x,y)){top=y;break tl;}
+    bl: for(let y=h-1;y>=0;y--) for(let x=0;x<w;x++) if(!isBg(x,y)){bot=y;break bl;}
+    ll: for(let x=0;x<w;x++) for(let y=top;y<=bot;y++) if(!isBg(x,y)){left=x;break ll;}
+    rl: for(let x=w-1;x>=0;x--) for(let y=top;y<=bot;y++) if(!isBg(x,y)){right=x;break rl;}
+    const cw=right-left+1, ch=bot-top+1;
+    if(cw<w*0.1||ch<h*0.1) return null;
+    return {top,left,cw,ch};
+  }
+
+  async function trimImage(blob, tol) {
+    const img = await loadImg(blob);
+    const w=img.naturalWidth, h=img.naturalHeight;
+    const tmp=document.createElement('canvas'); tmp.width=w; tmp.height=h;
+    const ctx=tmp.getContext('2d'); ctx.drawImage(img,0,0);
+    const bounds=detectBounds(ctx.getImageData(0,0,w,h),w,h,tol);
+    if(!bounds) return blob;
+    const out=document.createElement('canvas'); out.width=bounds.cw; out.height=bounds.ch;
+    out.getContext('2d').drawImage(tmp,bounds.left,bounds.top,bounds.cw,bounds.ch,0,0,bounds.cw,bounds.ch);
+    return new Promise(r=>out.toBlob(r, blob.type||'image/jpeg', 0.95));
+  }
+
+  // ── 옵션 ──────────────────────────────────────────────────
+  function getOptions() {
+    return {
+      mode:         cropMode.value,
+      width:        parseInt(outWidth.value)  || 1080,
+      height:       parseInt(outHeight.value) || 1080,
+      format:       outFormat.value,
+      quality:      parseInt(qualitySlider.value) || 90,
+      maxSizeKB:    parseInt(maxSizeKbInput.value) || 0,
+      trim:         document.getElementById('trim-enabled').checked,
+      trimTol:      parseInt(document.getElementById('trim-slider').value) || 30,
+    };
+  }
+
+  // ── 핵심: 그리기 파라미터 계산 ────────────────────────────
+  // iw/ih: 원본 크기, cw/ch: 캔버스(출력) 크기, zoom: 배율, panX/panY: 화면 픽셀 오프셋
+  // 반환: { dx, dy, dw, dh } — ctx.drawImage(img, dx, dy, dw, dh) 로 직접 사용
+  function calcDraw(iw, ih, cw, ch, zoom, panX, panY) {
+    // cover: 이미지가 캔버스를 빈틈 없이 덮는 기본 스케일
+    const baseScale = Math.max(cw / iw, ch / ih);
+    const scale = baseScale * zoom;
+    const dw = iw * scale;
+    const dh = ih * scale;
+
+    // panX/panY = 중앙에서의 오프셋 (canvas px)
+    // clamp: 이미지가 캔버스 밖으로 나가지 않도록
+    const dx = clamp(cw - dw, 0, (cw - dw) / 2 + (panX || 0));
+    const dy = clamp(ch - dh, 0, (ch - dh) / 2 + (panY || 0));
+    return { dx, dy, dw, dh, scale };
+  }
+
+  // 최대 pan 범위 (canvas px)
+  function maxPan(iw, ih, cw, ch, zoom) {
+    const base = Math.max(cw / iw, ch / ih);
+    const dw = iw * base * zoom;
+    const dh = ih * base * zoom;
+    return {
+      maxX: Math.max(0, (dw - cw) / 2),
+      maxY: Math.max(0, (dh - ch) / 2),
+    };
+  }
+
+  // ── 미리보기 카드 그리기 ──────────────────────────────────
+  async function setupPreviewCard(card, file, options) {
+    const { trim, trimTol, mode, width: targetW, height: targetH } = options;
+    const srcBlob = trim ? await trimImage(file.blob, trimTol) : file.blob;
+    const img = await loadImg(srcBlob);
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+
+    // 캔버스 크기: 목표 비율에 맞게 고정
+    const aspect = (mode === 'ratio') ? ih / iw : targetH / targetW;
+    const cw = PREVIEW_W;
+    const ch = Math.round(PREVIEW_W * (mode === 'ratio' ? ih / iw : targetH / targetW));
+    const CANVAS_H = Math.min(ch, 280); // 너무 길어지면 제한
+    const CANVAS_W = (mode === 'ratio') ? PREVIEW_W : Math.round(CANVAS_H / aspect);
+
+    const wrap = card.querySelector('.canvas-wrap');
+    wrap.style.width  = CANVAS_W + 'px';
+    wrap.style.height = CANVAS_H + 'px';
+    const canvas = wrap.querySelector('canvas');
+    canvas.width  = CANVAS_W;
+    canvas.height = CANVAS_H;
+
+    // pan 초기값: 중앙
+    if (file.panX === null) file.panX = 0;
+    if (file.panY === null) file.panY = 0;
+
+    // 얼굴 감지
+    const faces = await getFaces(file.blob);
+
+    function checkWarn() {
+      if (!faces.length) return false;
+      const { dx, dy, dw, dh, scale } = calcDraw(iw, ih, CANVAS_W, CANVAS_H, file.zoom, file.panX, file.panY);
+      // 캔버스에서 보이는 원본 영역
+      const visX0 = -dx / scale, visY0 = -dy / scale;
+      const visX1 = visX0 + CANVAS_W / scale, visY1 = visY0 + CANVAS_H / scale;
+      for (const f of faces) {
+        const fcx = f.x + f.width / 2, fcy = f.y + f.height / 2;
+        if (fcx < visX0 || fcx > visX1 || fcy < visY0 || fcy > visY1) return true;
+      }
+      return false;
+    }
+
+    function redraw() {
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+      const { dx, dy, dw, dh } = calcDraw(iw, ih, CANVAS_W, CANVAS_H, file.zoom, file.panX, file.panY);
+      ctx.drawImage(img, dx, dy, dw, dh);
+
+      // 얼굴 박스 (화면 좌표로 변환)
+      if (faces.length) {
+        const { scale } = calcDraw(iw, ih, CANVAS_W, CANVAS_H, file.zoom, file.panX, file.panY);
+        const { dx: fdx, dy: fdy } = calcDraw(iw, ih, CANVAS_W, CANVAS_H, file.zoom, file.panX, file.panY);
+        ctx.lineWidth = 1.5;
+        for (const f of faces) {
+          const fx = f.x * scale + fdx;
+          const fy = f.y * scale + fdy;
+          const fw = f.width * scale;
+          const fh = f.height * scale;
+          // 얼굴이 화면 안에 있는지
+          const inView = fx + fw > 0 && fx < CANVAS_W && fy + fh > 0 && fy < CANVAS_H;
+          if (!inView) continue;
+          ctx.strokeStyle = 'rgba(34,197,94,0.9)';
+          ctx.strokeRect(fx, fy, fw, fh);
+        }
+      }
+
+      // zoom 표시 업데이트
+      card.querySelector('.zoom-label').textContent = file.zoom.toFixed(2) + '×';
+
+      // warn badge
+      const warned = checkWarn();
+      card.querySelector('.warn-badge').classList.toggle('visible', warned);
+
+      // reset 버튼 표시
+      const moved = Math.abs(file.panX) > 0.5 || Math.abs(file.panY) > 0.5 || Math.abs(file.zoom - 1) > 0.01;
+      card.querySelector('.btn-reset-pos').style.display = moved ? 'inline' : 'none';
+    }
+
+    // 이전 이벤트 정리
+    if (file._abort) file._abort.abort();
+    file._abort = new AbortController();
+    const { signal } = file._abort;
+
+    // ── 드래그 ─────────────────────────────────────────────
+    let dragging = false, lastX = 0, lastY = 0;
+
+    wrap.addEventListener('mousedown', e => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      e.preventDefault();
+    }, { signal });
+
+    wrap.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      const { maxX, maxY } = maxPan(iw, ih, CANVAS_W, CANVAS_H, file.zoom);
+      file.panX = clamp(-maxX, maxX, file.panX + dx);
+      file.panY = clamp(-maxY, maxY, file.panY + dy);
+      redraw();
+    }, { signal });
+
+    wrap.addEventListener('mouseup',    () => { dragging = false; }, { signal });
+    wrap.addEventListener('mouseleave', () => { dragging = false; }, { signal });
+
+    // ── 터치 ───────────────────────────────────────────────
+    wrap.addEventListener('touchstart', e => {
+      e.preventDefault();
+      dragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+    }, { signal, passive: false });
+
+    wrap.addEventListener('touchmove', e => {
+      e.preventDefault();
+      if (!dragging) return;
+      const dx = e.touches[0].clientX - lastX, dy = e.touches[0].clientY - lastY;
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+      const { maxX, maxY } = maxPan(iw, ih, CANVAS_W, CANVAS_H, file.zoom);
+      file.panX = clamp(-maxX, maxX, file.panX + dx);
+      file.panY = clamp(-maxY, maxY, file.panY + dy);
+      redraw();
+    }, { signal, passive: false });
+
+    wrap.addEventListener('touchend', () => { dragging = false; }, { signal });
+
+    // ── 휠 줌 ──────────────────────────────────────────────
+    wrap.addEventListener('wheel', e => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
+      file.zoom = clamp(ZOOM_MIN, ZOOM_MAX, file.zoom + delta);
+      // 줌 변경 후 pan 범위 재클램프
+      const { maxX, maxY } = maxPan(iw, ih, CANVAS_W, CANVAS_H, file.zoom);
+      file.panX = clamp(-maxX, maxX, file.panX);
+      file.panY = clamp(-maxY, maxY, file.panY);
+      redraw();
+    }, { signal, passive: false });
+
+    // ── +/- 버튼 ───────────────────────────────────────────
+    function applyZoom(delta) {
+      file.zoom = clamp(ZOOM_MIN, ZOOM_MAX, file.zoom + delta);
+      const { maxX, maxY } = maxPan(iw, ih, CANVAS_W, CANVAS_H, file.zoom);
+      file.panX = clamp(-maxX, maxX, file.panX);
+      file.panY = clamp(-maxY, maxY, file.panY);
+      redraw();
+    }
+    card.querySelector('.zoom-in').addEventListener('click',  () => applyZoom(+ZOOM_STEP), { signal });
+    card.querySelector('.zoom-out').addEventListener('click', () => applyZoom(-ZOOM_STEP), { signal });
+
+    // ── 초기화 ─────────────────────────────────────────────
+    card.querySelector('.btn-reset-pos').addEventListener('click', () => {
+      file.zoom = 1.0; file.panX = 0; file.panY = 0;
+      redraw();
+    }, { signal });
+
+    redraw();
+  }
+
+  // ── 미리보기 렌더링 ───────────────────────────────────────
+  async function renderPreviews() {
+    if (!collectedFiles.length) return;
+    const options = getOptions();
+    previewGrid.innerHTML = '';
+    previewSection.style.display = 'block';
+
+    for (const file of collectedFiles) {
+      const card = document.createElement('div');
+      card.className = 'preview-card';
+      card.innerHTML = `
+        <div class="canvas-wrap"><canvas></canvas></div>
+        <div class="warn-badge">⚠️ 잘림</div>
+        <div class="card-footer">
+          <span class="preview-name" title="${file.name}">${file.name}</span>
+          <div class="zoom-controls">
+            <button class="zoom-btn zoom-out">−</button>
+            <span class="zoom-label">1.00×</span>
+            <button class="zoom-btn zoom-in">+</button>
+          </div>
+          <button class="btn-reset-pos" style="display:none;">↺</button>
+        </div>
+      `;
+      previewGrid.appendChild(card);
+      try { await setupPreviewCard(card, file, options); }
+      catch(e) { console.warn('미리보기 실패:', file.name, e); }
+      await sleep(0);
+    }
+  }
+
+  // ── 이미지 처리 (실제 출력) ───────────────────────────────
+  async function processImage(file, options) {
+    const { mode, width: targetW, height: targetH, format, quality, trim, trimTol } = options;
+    const srcBlob = trim ? await trimImage(file.blob, trimTol) : file.blob;
+    const img = await loadImg(srcBlob);
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+
+    if (mode === 'fixed') {
+      canvas.width = targetW; canvas.height = targetH;
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    } else if (mode === 'ratio') {
+      canvas.width = targetW;
+      canvas.height = Math.round(targetW * ih / iw);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    } else { // center — pan/zoom 반영
+      const zoom = file.zoom || 1.0;
+      const panX = file.panX || 0;
+      const panY = file.panY || 0;
+
+      // 미리보기와 동일한 calcDraw 로직을 targetW×targetH 기준으로
+      const { dx, dy, dw, dh } = calcDraw(iw, ih, targetW, targetH, zoom, panX * (targetW / PREVIEW_W), panY * (targetW / PREVIEW_W));
+
+      // dx/dy는 음수일 수 있음 (이미지가 캔버스 밖 시작)
+      // 실제 크롭: 이미지의 어느 부분이 캔버스에 그려지는지 역산
+      const scale = dw / iw;
+      const sx = -dx / scale;
+      const sy = -dy / scale;
+      const cropW = targetW / scale;
+      const cropH = targetH / scale;
+
+      canvas.width = targetW; canvas.height = targetH;
+      ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, targetW, targetH);
+    }
+
+    // 파일 크기 제한
+    const maxBytes = options.maxSizeKB * 1024;
+    if (maxBytes > 0 && format !== 'image/png') {
+      const blob = await c2b(canvas, format, quality / 100);
+      if (blob.size > maxBytes) return shrink(canvas, format, quality, maxBytes);
+      return blob;
+    }
+    return c2b(canvas, format, quality / 100);
+  }
+
+  const c2b = (canvas, fmt, q) => new Promise(r => canvas.toBlob(b => r(b), fmt, q));
+
+  async function shrink(canvas, fmt, startQ, maxBytes) {
+    let lo=10, hi=startQ, best=null;
+    while (lo <= hi) {
+      const mid = Math.floor((lo+hi)/2);
+      const blob = await c2b(canvas, fmt, mid/100);
+      if (blob.size <= maxBytes) { best=blob; lo=mid+1; } else { hi=mid-1; }
+    }
+    return best || await c2b(canvas, fmt, 0.1);
+  }
+
+  // ── UI 헬퍼 ───────────────────────────────────────────────
+  function updateHeightVis() {
+    outHeight.disabled = cropMode.value === 'ratio';
+    outHeight.style.opacity = cropMode.value === 'ratio' ? '0.3' : '1';
+  }
+  function updateQualityVis() {
+    const isPng = outFormat.value === 'image/png';
+    ['quality-group','maxsize-group'].forEach(id => {
+      const el = document.getElementById(id);
+      el.style.opacity = isPng ? '0.3' : '1';
+      el.style.pointerEvents = isPng ? 'none' : 'auto';
+    });
+  }
+  function setProgress(cur, tot) {
+    const p = tot > 0 ? Math.round(cur/tot*100) : 0;
+    progressBar.style.width = p + '%';
+    progressText.textContent = `처리 중... ${cur} / ${tot} (${p}%)`;
+  }
+
+  // ── 결과 렌더링 ───────────────────────────────────────────
+  function renderResults(blobs) {
+    thumbnailGrid.innerHTML = '';
+    let warnCount = 0;
+    blobs.forEach(({ name, url, sizeKB, warned }) => {
+      if (warned) warnCount++;
+      const card = document.createElement('div');
+      card.className = 'thumb-card';
+      card.innerHTML = `
+        ${warned ? '<div class="thumb-warn">⚠️ 잘림</div>' : ''}
+        <img src="${url}" alt="${name}">
+        <div class="thumb-name" title="${name}">${name}</div>
+        <div class="thumb-size-note">${sizeKB} KB</div>
+        <button class="btn-dl">⬇ 다운로드</button>
+      `;
+      card.querySelector('.btn-dl').addEventListener('click', () => {
+        const a = document.createElement('a');
+        a.href = url; a.download = name; a.click();
+      });
+      thumbnailGrid.appendChild(card);
+    });
+    if (warnCount > 0) {
+      resultWarnSummary.textContent = `⚠️ ${warnCount}개 이미지에서 얼굴이 잘릴 수 있습니다.`;
+      resultWarnSummary.style.display = 'block';
+    } else {
+      resultWarnSummary.style.display = 'none';
+    }
+  }
+
+  // ── ZIP ────────────────────────────────────────────────────
+  async function downloadZip(blobs) {
+    const zip = new JSZip();
+    for (const { name, blob } of blobs) zip.file(name, blob);
+    const zb = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(zb);
+    const a = document.createElement('a'); a.href=url; a.download='cropped_images.zip'; a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // ── 파일 입력 ─────────────────────────────────────────────
+  async function handleFiles(fileList) {
+    const files = await parseFiles(fileList);
+    if (!files.length) { alert('이미지 파일을 찾을 수 없어요.'); return; }
+    collectedFiles = files;
+    optionsPanel.classList.add('visible');
+    dropZone.querySelector('p').textContent = `${files.length}개 이미지 준비됨`;
+    await renderPreviews();
+    previewSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  // ── 이벤트 ────────────────────────────────────────────────
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); handleFiles(e.dataTransfer.files); });
+  dropZone.addEventListener('click', e => { if (e.target.closest('label')) return; fileInput.click(); });
+  fileInput.addEventListener('change', () => handleFiles(fileInput.files));
+
+  cropMode.addEventListener('change', () => { updateHeightVis(); renderPreviews(); });
+  outWidth.addEventListener('change',  () => renderPreviews());
+  outHeight.addEventListener('change', () => renderPreviews());
+  outFormat.addEventListener('change', updateQualityVis);
+  qualitySlider.addEventListener('input', () => { qualityLabel.textContent = qualitySlider.value + '%'; });
+
+  const trimEnabled = document.getElementById('trim-enabled');
+  const trimSlider  = document.getElementById('trim-slider');
+  const trimLabel   = document.getElementById('trim-label');
+  const trimSensRow = document.getElementById('trim-sensitivity-row');
+  trimEnabled.addEventListener('change', () => {
+    trimSensRow.style.display = trimEnabled.checked ? 'block' : 'none';
+    renderPreviews();
+  });
+  trimSlider.addEventListener('input',  () => { trimLabel.textContent = trimSlider.value; });
+  trimSlider.addEventListener('change', () => renderPreviews());
+
+  btnProcess.addEventListener('click', async () => {
+    if (!collectedFiles.length) return;
+    const options = getOptions();
+
+    resultBlobs.forEach(r => URL.revokeObjectURL(r.url));
+    resultBlobs = [];
+    thumbnailGrid.innerHTML = '';
+    resultSection.style.display = 'none';
+    progressWrap.style.display = 'block';
+    btnProcess.disabled = true;
+    setProgress(0, collectedFiles.length);
+
+    for (let i = 0; i < collectedFiles.length; i++) {
+      const file = collectedFiles[i];
+      try {
+        const blob    = await processImage(file, options);
+        const name    = replaceExt(file.name, options.format);
+        const url     = URL.createObjectURL(blob);
+        const sizeKB  = (blob.size / 1024).toFixed(1);
+        const previewCards = previewGrid.querySelectorAll('.preview-card');
+        const warned  = previewCards[i]?.querySelector('.warn-badge.visible') != null;
+        resultBlobs.push({ name, blob, url, sizeKB, warned });
+      } catch(e) { console.warn('처리 실패:', file.name, e); }
+      setProgress(i+1, collectedFiles.length);
+      await sleep(0);
+    }
+
+    progressWrap.style.display = 'none';
+    btnProcess.disabled = false;
+
+    if (!resultBlobs.length) { alert('처리된 이미지가 없어요.'); return; }
+    resultTitle.textContent = `처리 완료 — ${resultBlobs.length}개 이미지`;
+    resultSection.style.display = 'block';
+    renderResults(resultBlobs);
+    resultSection.scrollIntoView({ behavior: 'smooth' });
+  });
+
+  btnZip.addEventListener('click', () => downloadZip(resultBlobs));
+
+  btnReset.addEventListener('click', () => {
+    collectedFiles.forEach(f => { if (f._abort) f._abort.abort(); });
+    collectedFiles = [];
+    resultBlobs.forEach(r => URL.revokeObjectURL(r.url));
+    resultBlobs = [];
+    thumbnailGrid.innerHTML = '';
+    previewGrid.innerHTML = '';
+    previewSection.style.display = 'none';
+    resultSection.style.display = 'none';
+    progressWrap.style.display = 'none';
+    optionsPanel.classList.remove('visible');
+    dropZone.querySelector('p').textContent = '이미지 파일 또는 ZIP을 여기에 드래그&드롭하세요';
+    fileInput.value = '';
+  });
+
+  updateHeightVis();
+  updateQualityVis();
+</script>
+</body>
+</html>
